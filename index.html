@@ -1,0 +1,857 @@
+<!doctype html>
+<html lang="ru" data-bs-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Кабинет покупателя: список заявок, статусы обработки и оплаты, состав заявки, предварительный итог, создание новой заявки и счёт.">
+  <meta name="color-scheme" content="light dark">
+  <title>Счёт ожидает оплаты — Заявка № 853933</title>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <script>
+    /*
+     * Единственный inline-скрипт: применяет сохранённую тему до первой отрисовки,
+     * чтобы не было вспышки светлого фона. Вся остальная логика — в assets/app.js.
+     */
+    (function () {
+      try {
+        var stored = window.localStorage.getItem('buyer-cabinet-theme');
+        var theme = stored === 'dark' || stored === 'light'
+          ? stored
+          : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        document.documentElement.setAttribute('data-bs-theme', theme);
+      } catch (error) {
+        /* localStorage недоступен — остаётся светлая тема по умолчанию */
+      }
+    })();
+  </script>
+  <link
+    href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/css/bootstrap.min.css"
+    rel="stylesheet"
+    integrity="sha384-yEPZ7jP9S0QKiUQ0m3jjsO4ProIW7wvR9gXkI7JOGa2XVsw53Yke2bsdkBbjmmiX"
+    crossorigin="anonymous"
+  >
+  <link
+    href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.13.2/font/bootstrap-icons.min.css"
+    rel="stylesheet"
+    integrity="sha384-nWN3KqaaVcbEsCjLSV+2jMjh62Iny/+mN3srM8TZeM8N6aj7eDl5wwYggjAJ4/sJ"
+    crossorigin="anonymous"
+  >
+  <link rel="stylesheet" href="assets/styles.css">
+  <script
+    defer
+    src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/js/bootstrap.bundle.min.js"
+    integrity="sha384-WyOxWvTyr1QaMPfiPJSv76iReVthorl5uWlFtZPyK0IEB0hGzo9y5Bp9mYanr8Bu"
+    crossorigin="anonymous"
+  ></script>
+  <script defer src="assets/data.js"></script>
+  <script defer src="assets/vendor/jspdf.umd.min.js"></script>
+  <script defer src="assets/invoice-font.js"></script>
+  <script defer src="assets/invoice.js"></script>
+  <script defer src="assets/app.js"></script>
+</head>
+<body>
+  <a class="visually-hidden-focusable position-absolute top-0 start-0 m-2 p-2 rounded bg-primary text-white" href="#main-content">Перейти к содержанию</a>
+  <div class="demo-bar" role="region" aria-label="Проверка статуса заявки">
+    <div class="container py-2">
+      <div class="d-flex flex-column flex-md-row flex-md-wrap align-items-stretch align-items-md-center gap-2">
+        <label class="small fw-semibold mb-0 text-nowrap" for="demo-state">Статус заявки:</label>
+        <select class="form-select form-select-sm demo-select" id="demo-state" aria-describedby="demo-hint">
+          <option value="new">Заявка получена</option>
+          <option value="processing">Подбираем товары</option>
+          <option value="offer_ready">Предложение готово</option>
+          <option value="awaiting_payment" selected>Счёт ожидает оплаты</option>
+          <option value="paid">Оплата получена</option>
+        </select>
+        <button
+          class="btn btn-primary btn-sm d-none align-items-center"
+          type="button"
+          id="match-products-btn"
+          data-bs-toggle="modal"
+          data-bs-target="#matchProductsModal"
+          aria-haspopup="dialog"
+          title="Подобрать товары для ожидающих позиций"
+        >
+          <i class="bi bi-clipboard-check me-1" aria-hidden="true"></i>
+          Подобрать
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <header>
+    <nav class="navbar bg-body border-bottom" aria-label="Верхняя панель">
+      <div class="container py-1">
+        <a class="navbar-brand d-flex align-items-center gap-2 fw-semibold mb-0" href="index.html">
+          <span class="brand-mark d-inline-flex align-items-center justify-content-center rounded-3 bg-primary text-white p-2 lh-1" aria-hidden="true">
+            <i class="bi bi-box-seam"></i>
+          </span>
+          <span>Кабинет покупателя</span>
+        </a>
+        <div class="d-flex align-items-center gap-2 gap-md-3">
+          <span class="d-none d-md-inline-flex align-items-center gap-2 small text-body-secondary">
+            <i class="bi bi-building" aria-hidden="true"></i>
+            <span id="nav-payer-name">ООО «СтройМонтажСервис»</span>
+          </span>
+          <button
+            class="btn btn-outline-secondary btn-sm d-inline-flex align-items-center"
+            type="button"
+            id="theme-toggle"
+            aria-label="Включить тёмную тему"
+            title="Включить тёмную тему"
+          >
+            <i class="bi bi-moon-stars me-sm-2" id="theme-icon" aria-hidden="true"></i>
+            <span class="d-none d-sm-inline ms-1" id="theme-label">Тёмная тема</span>
+          </button>
+        </div>
+      </div>
+    </nav>
+  </header>
+
+  <main class="container py-4 py-lg-5" id="main-content">
+    <noscript>
+      <div class="alert alert-warning" role="alert">
+        Для работы списка заявок, переключения статусов, отображения состава и итога нужен JavaScript.
+      </div>
+    </noscript>
+
+    <div class="row g-4 gx-xl-4">
+      <!-- Список заявок: на широких экранах — липкая колонка слева, на узких — горизонтальная лента сверху. -->
+      <aside class="col-xl-3" aria-labelledby="orders-heading">
+        <section class="orders-panel">
+          <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+            <h2 class="h5 mb-0 d-inline-flex align-items-center gap-2" id="orders-heading">
+              Мои заявки
+              <span class="badge rounded-pill bg-primary-subtle text-primary-emphasis border border-primary-subtle" id="orders-count">3</span>
+            </h2>
+            <button
+              class="btn btn-primary btn-sm d-inline-flex align-items-center"
+              type="button"
+              id="new-order-btn"
+              data-bs-toggle="modal"
+              data-bs-target="#newOrderModal"
+            >
+              <i class="bi bi-plus-lg me-1" aria-hidden="true"></i>
+              Новая заявка
+            </button>
+          </div>
+          <div class="orders-list" id="orders-list" role="navigation" aria-label="Список заявок"></div>
+        </section>
+      </aside>
+
+      <div class="col-xl-9">
+        <!-- Статус заявки и главное действие -->
+        <section class="request-hero rounded-4 border p-3 p-md-4 p-xl-5 mb-4" aria-labelledby="request-title">
+          <div class="row g-4 align-items-stretch">
+            <div class="col-lg-7 col-xl-8 d-flex flex-column">
+              <p class="hero-eyebrow text-uppercase small fw-semibold letter-spacing mb-2">
+                Заявка на подбор товаров <span class="hero-date" id="order-date">от 18.12.2026</span>
+              </p>
+              <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                <h1 class="h2 mb-0" id="request-title">Заявка № <span id="order-number">853933</span></h1>
+                <button
+                  class="btn btn-sm btn-outline-secondary"
+                  type="button"
+                  id="copy-number"
+                  aria-label="Скопировать номер заявки"
+                  title="Скопировать номер заявки"
+                >
+                  <i class="bi bi-copy" aria-hidden="true"></i>
+                </button>
+                <button
+                  class="btn btn-sm btn-outline-danger d-none align-items-center"
+                  type="button"
+                  id="delete-order-btn"
+                  data-bs-toggle="modal"
+                  data-bs-target="#deleteOrderModal"
+                  aria-haspopup="dialog"
+                  aria-label="Удалить заявку"
+                  title="Удалить заявку"
+                >
+                  <i class="bi bi-trash3" aria-hidden="true"></i>
+                  <span class="d-none d-sm-inline ms-1">Удалить</span>
+                </button>
+              </div>
+
+              <div class="d-flex flex-wrap align-items-center gap-2 gap-md-3 mb-3">
+                <span class="badge rounded-pill fs-6 d-inline-flex align-items-center text-bg-warning" id="status-badge">
+                  <i class="bi bi-hourglass-split me-2" aria-hidden="true"></i>Счёт ожидает оплаты
+                </span>
+                <span class="small hero-meta d-inline-flex align-items-center" id="status-track">
+                  <i class="bi bi-credit-card me-1" aria-hidden="true"></i>Оплата
+                </span>
+              </div>
+
+              <h2 class="h3 mb-2" id="status-headline">Осталось оплатить счёт</h2>
+              <p class="lead fs-6 hero-summary mb-3" id="status-summary">
+                Счёт DEMO-853933 выставлен на 9 подобранных позиций. Позиция №10 в счёт не включена — она по-прежнему ожидает подбора.
+              </p>
+              <p class="small hero-meta mb-0">
+                <i class="bi bi-building me-1" aria-hidden="true"></i>
+                Плательщик: <span id="hero-payer-name">ООО «СтройМонтажСервис»</span>
+              </p>
+              <p class="small hero-meta mb-0 mt-1 d-none" id="order-comment-row">
+                <i class="bi bi-chat-left-text me-1" aria-hidden="true"></i>
+                Комментарий: <span id="order-comment"></span>
+              </p>
+
+              <div class="mt-4" id="status-action"></div>
+              <div class="visually-hidden" id="status-announcer" aria-live="polite" aria-atomic="true"></div>
+            </div>
+
+            <div class="col-lg-5 col-xl-4">
+              <div class="total-panel rounded-4 p-3 p-sm-4 d-flex flex-column">
+                <div class="small text-uppercase fw-semibold text-body-secondary letter-spacing mb-2" id="hero-total-label">
+                  Итог по оценённым позициям
+                </div>
+                <div class="display-5 fw-bold lh-1 mb-3 text-nowrap" id="hero-total">131 786 ₽</div>
+                <div class="mb-3">
+                  <span class="badge rounded-pill text-bg-warning" id="hero-total-badge">
+                    <i class="bi bi-exclamation-circle me-1" aria-hidden="true"></i>Предварительный итог
+                  </span>
+                </div>
+                <ul class="list-unstyled d-grid gap-2 small mb-3" id="hero-breakdown">
+                  <li class="d-flex gap-2" id="hero-matched-row">
+                    <i class="bi bi-check2-circle text-success-emphasis flex-shrink-0 mt-1" id="hero-matched-icon" aria-hidden="true"></i>
+                    <span id="hero-matched-line"><strong id="hero-matched-count">9</strong> из <span id="hero-total-count">10</span> <span id="hero-matched-suffix">позиций оценены</span></span>
+                  </li>
+                  <li class="d-flex gap-2" id="hero-pending-row">
+                    <i class="bi bi-hourglass-split text-warning-emphasis flex-shrink-0 mt-1" id="hero-pending-icon" aria-hidden="true"></i>
+                    <span><strong id="hero-pending-label">1 позиция</strong> <span id="hero-pending-text">ожидает подбора и не входит в сумму</span></span>
+                  </li>
+                </ul>
+                <a class="btn btn-outline-primary align-self-start" href="#items">
+                  Состав заявки <i class="bi bi-arrow-down ms-2" aria-hidden="true"></i>
+                </a>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Два независимых трека: обработка заявки и оплата -->
+        <section class="mb-4" aria-labelledby="progress-heading">
+          <div class="mb-3">
+            <h2 class="h4 mb-0" id="progress-heading">Ход заявки</h2>
+          </div>
+          <div class="row g-3 g-lg-4">
+            <div class="col-lg-7">
+              <div class="card h-100">
+                <div class="card-header bg-transparent d-flex flex-wrap align-items-center justify-content-between gap-2 py-3">
+                  <h3 class="h6 mb-0 d-inline-flex align-items-center">
+                    <i class="bi bi-gear text-primary me-2" aria-hidden="true"></i>Обработка заявки
+                  </h3>
+                  <span class="badge rounded-pill text-bg-info" id="processing-badge">Предложение готово</span>
+                </div>
+                <div class="card-body">
+                  <ol class="status-steps list-unstyled mb-0 status-steps--processing" id="processing-steps" aria-label="Этапы обработки заявки" role="list"></ol>
+                </div>
+              </div>
+            </div>
+            <div class="col-lg-5">
+              <div class="card h-100">
+                <div class="card-header bg-transparent d-flex flex-wrap align-items-center justify-content-between gap-2 py-3">
+                  <h3 class="h6 mb-0 d-inline-flex align-items-center">
+                    <i class="bi bi-credit-card text-primary me-2" aria-hidden="true"></i>Оплата
+                  </h3>
+                  <span class="badge rounded-pill text-bg-warning" id="payment-badge">Ожидает оплаты</span>
+                </div>
+                <div class="card-body d-flex flex-column">
+                  <ol class="status-steps list-unstyled mb-0 status-steps--payment" id="payment-steps" aria-label="Этапы оплаты" role="list"></ol>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Состав заявки, связь позиций и итог -->
+        <section class="mb-4" id="items" aria-labelledby="items-heading">
+          <div class="card overflow-hidden">
+            <div class="card-body p-3 p-lg-4 border-bottom">
+              <div class="row g-4 align-items-lg-center">
+                <div class="col-lg-7">
+                  <p class="text-uppercase small fw-semibold text-primary-emphasis letter-spacing mb-1">Состав заявки</p>
+                  <h2 class="h4 mb-2" id="items-heading">Позиции и предложения поставщиков</h2>
+                  <p class="text-body-secondary mb-0">
+                    Слева — наименование из вашей заявки, справа — товар, который предлагает поставщик.
+                  </p>
+                </div>
+                <div class="col-lg-5">
+                  <div class="d-flex justify-content-between align-items-baseline small mb-2">
+                    <span>Подобрано <strong id="matched-count">9</strong> из <strong id="total-count">10</strong></span>
+                    <span class="fw-semibold" id="matched-percent">90%</span>
+                  </div>
+                  <div
+                    class="progress progress-thin"
+                    id="positions-progress"
+                    role="progressbar"
+                    aria-label="Подобрано позиций"
+                    aria-valuemin="0"
+                    aria-valuemax="100"
+                    aria-valuenow="90"
+                    aria-valuetext="Подобрано 9 из 10 позиций"
+                  >
+                    <div class="progress-bar bg-primary" id="positions-progress-bar" style="width: 90%"></div>
+                  </div>
+                  <div class="small text-body-secondary mt-2" id="pending-note-row">
+                    <i class="bi bi-hourglass-split me-1" id="pending-note-icon" aria-hidden="true"></i><span id="pending-count">1 позиция ожидает подбора и не входит в итог</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Десктоп: таблица. На экранах уже 992px её заменяют карточки ниже. -->
+            <div class="d-none d-lg-block">
+              <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0 positions-table">
+                  <caption class="visually-hidden" id="positions-caption">
+                    Позиции заявки № 853933: исходное наименование, предложение поставщика, количество, цена, сумма и срок отгрузки
+                  </caption>
+                  <colgroup>
+                    <col class="col-position-num">
+                    <col>
+                    <col class="col-position-qty">
+                    <col class="col-position-price">
+                    <col class="col-position-sum">
+                    <col class="col-position-eta">
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th scope="col" class="text-center">№</th>
+                      <th scope="col">Позиция заявки → предложение поставщика</th>
+                      <th scope="col" class="text-end">Кол-во</th>
+                      <th scope="col" class="text-end">Цена за ед.</th>
+                      <th scope="col" class="text-end">Сумма</th>
+                      <th scope="col">Отгрузка</th>
+                    </tr>
+                  </thead>
+                  <tbody id="positions-table-body"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Мобильные устройства и планшеты: те же позиции в виде карточек. -->
+            <div class="d-lg-none p-3 p-sm-4">
+              <div class="row row-cols-1 row-cols-md-2 g-3" id="positions-cards"></div>
+            </div>
+
+            <div class="border-top p-3 p-lg-4 bg-body-tertiary">
+              <div class="row g-4 align-items-center">
+                <div class="col-lg-5">
+                  <div class="small text-uppercase fw-semibold text-body-secondary letter-spacing mb-1" id="grand-total-label">
+                    Итог по оценённым позициям
+                  </div>
+                  <div class="d-flex flex-wrap align-items-center gap-2 gap-md-3 mb-2">
+                    <span class="display-6 fw-bold lh-1 text-nowrap" id="grand-total">131 786 ₽</span>
+                    <span class="badge rounded-pill text-bg-warning" id="grand-total-badge">
+                      <i class="bi bi-exclamation-circle me-1" aria-hidden="true"></i>Предварительный итог
+                    </span>
+                  </div>
+                  <p class="small text-body-secondary mb-0" id="total-summary-text">
+                    В итог вошли 9 позиций (102 шт.) из 10. Позиция №10 в сумму не включена.
+                  </p>
+                </div>
+                <div class="col-lg-7">
+                  <div class="alert alert-warning d-flex gap-3 mb-0" id="preliminary-alert">
+                    <i class="bi bi-info-circle-fill fs-5 flex-shrink-0" id="preliminary-icon" aria-hidden="true"></i>
+                    <div>
+                      <p class="fw-semibold mb-1" id="preliminary-title">Итог может измениться</p>
+                      <p class="small mb-0" id="preliminary-note">
+                        Позиция №10 «Тройник DN160/110 45°» (4 шт.) ожидает подбора. Она не является бесплатной и не входит в 131 786 ₽. Когда поставщик предложит товар, цена, срок отгрузки и итог будут пересчитаны.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Реквизиты и счёт -->
+        <div class="row g-3 g-lg-4 mb-4">
+          <div class="col-lg-7">
+            <section class="card h-100" aria-labelledby="payer-heading">
+              <div class="card-header bg-transparent py-3">
+                <h2 class="h5 mb-0 d-inline-flex align-items-center" id="payer-heading">
+                  <i class="bi bi-building text-primary me-2" aria-hidden="true"></i>Покупатель и плательщик
+                </h2>
+              </div>
+              <div class="card-body">
+                <div class="d-flex align-items-center gap-3 mb-3">
+                  <span class="d-inline-flex align-items-center justify-content-center rounded-4 bg-primary-subtle text-primary-emphasis p-3 fs-4 lh-1 flex-shrink-0" aria-hidden="true">
+                    <i class="bi bi-building"></i>
+                  </span>
+                  <div>
+                    <div class="fw-semibold fs-5" id="payer-name">ООО «СтройМонтажСервис»</div>
+                    <div class="small text-body-secondary">Покупатель и плательщик по заявке</div>
+                  </div>
+                </div>
+                <dl class="row gy-2 mb-0">
+                  <dt class="col-sm-4 fw-normal text-body-secondary">ИНН</dt>
+                  <dd class="col-sm-8 mb-0 fw-semibold" id="payer-inn">5029123452</dd>
+                  <dt class="col-sm-4 fw-normal text-body-secondary">КПП</dt>
+                  <dd class="col-sm-8 mb-0 fw-semibold" id="payer-kpp">502901001</dd>
+                  <dt class="col-sm-4 fw-normal text-body-secondary">ОГРН</dt>
+                  <dd class="col-sm-8 mb-0 fw-semibold" id="payer-ogrn">1255001234564</dd>
+                  <dt class="col-sm-4 fw-normal text-body-secondary">Адрес</dt>
+                  <dd class="col-sm-8 mb-0" id="payer-address">141006, Московская обл., г. Мытищи, Волковское шоссе, д. 12, офис 305</dd>
+                  <dt class="col-sm-4 fw-normal text-body-secondary">Телефон</dt>
+                  <dd class="col-sm-8 mb-0" id="payer-phone">+7 (495) 120-45-67</dd>
+                  <dt class="col-sm-4 fw-normal text-body-secondary">Email</dt>
+                  <dd class="col-sm-8 mb-0" id="payer-email">zakupki@stroymontazh-service.ru</dd>
+                </dl>
+              </div>
+            </section>
+          </div>
+
+          <div class="col-lg-5">
+            <section class="card h-100" id="invoice-card" aria-labelledby="invoice-heading">
+              <div class="card-header bg-transparent d-flex flex-wrap align-items-center justify-content-between gap-2 py-3">
+                <h2 class="h5 mb-0 d-inline-flex align-items-center" id="invoice-heading">
+                  <i class="bi bi-receipt text-primary me-2" aria-hidden="true"></i>Счёт и оплата
+                </h2>
+                <span class="badge rounded-pill text-bg-warning" id="invoice-badge">Ожидает оплаты</span>
+              </div>
+              <div class="card-body d-flex flex-column" id="invoice-card-body">
+                <noscript>
+                  <p class="small">Для формирования PDF-счёта включите JavaScript.</p>
+                </noscript>
+              </div>
+            </section>
+          </div>
+
+          <div class="col-12">
+            <section class="card" aria-labelledby="seller-heading">
+              <div class="card-header bg-transparent py-3">
+                <h2 class="h5 mb-0 d-inline-flex align-items-center" id="seller-heading">
+                  <i class="bi bi-shop text-primary me-2" aria-hidden="true"></i>Продавец и получатель платежа
+                </h2>
+              </div>
+              <div class="card-body">
+                <div class="row g-4">
+                  <div class="col-lg-6">
+                    <div class="d-flex align-items-center gap-3 mb-3">
+                      <span class="d-inline-flex align-items-center justify-content-center rounded-4 bg-primary-subtle text-primary-emphasis p-3 fs-4 lh-1 flex-shrink-0" aria-hidden="true">
+                        <i class="bi bi-shop"></i>
+                      </span>
+                      <div>
+                        <div class="fw-semibold fs-5" id="seller-name">ООО «АкваПром»</div>
+                        <div class="small text-body-secondary">Продавец по заявке</div>
+                      </div>
+                    </div>
+                    <dl class="row gy-2 mb-0">
+                      <dt class="col-sm-4 fw-normal text-body-secondary">ИНН</dt>
+                      <dd class="col-sm-8 mb-0 fw-semibold" id="seller-inn">7727456783</dd>
+                      <dt class="col-sm-4 fw-normal text-body-secondary">КПП</dt>
+                      <dd class="col-sm-8 mb-0 fw-semibold" id="seller-kpp">772701001</dd>
+                      <dt class="col-sm-4 fw-normal text-body-secondary">ОГРН</dt>
+                      <dd class="col-sm-8 mb-0 fw-semibold" id="seller-ogrn">1157746123457</dd>
+                      <dt class="col-sm-4 fw-normal text-body-secondary">Адрес</dt>
+                      <dd class="col-sm-8 mb-0" id="seller-address">127282, г. Москва, ул. Полярная, д. 31, стр. 1, офис 410</dd>
+                      <dt class="col-sm-4 fw-normal text-body-secondary">Телефон</dt>
+                      <dd class="col-sm-8 mb-0" id="seller-phone">+7 (495) 640-18-90</dd>
+                      <dt class="col-sm-4 fw-normal text-body-secondary">Email</dt>
+                      <dd class="col-sm-8 mb-0" id="seller-email">sales@akvaprom.ru</dd>
+                    </dl>
+                  </div>
+                  <div class="col-lg-6">
+                    <h3 class="h6 mb-3">Банковские реквизиты</h3>
+                    <dl class="row gy-2 mb-0">
+                      <dt class="col-sm-5 fw-normal text-body-secondary">Банк</dt>
+                      <dd class="col-sm-7 mb-0" id="seller-bank">АО «Московский инженерный банк»</dd>
+                      <dt class="col-sm-5 fw-normal text-body-secondary">БИК</dt>
+                      <dd class="col-sm-7 mb-0 fw-semibold" id="seller-bik">044525999</dd>
+                      <dt class="col-sm-5 fw-normal text-body-secondary">Расчётный счёт</dt>
+                      <dd class="col-sm-7 mb-0 fw-semibold" id="seller-account">40702810938000050601</dd>
+                      <dt class="col-sm-5 fw-normal text-body-secondary">Корреспондентский счёт</dt>
+                      <dd class="col-sm-7 mb-0 fw-semibold" id="seller-corr-account">30101810145250000999</dd>
+                    </dl>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+
+        <!-- Частые вопросы -->
+        <section class="mb-4" aria-labelledby="faq-heading">
+          <div class="d-flex align-items-center gap-2 mb-3">
+            <h2 class="h4 mb-0" id="faq-heading">Частые вопросы</h2>
+          </div>
+          <div class="accordion" id="faqAccordion">
+            <div class="accordion-item">
+              <h3 class="accordion-header" id="faqHeading2">
+                <button class="accordion-button" type="button" data-bs-toggle="collapse" data-bs-target="#faqCollapse2" aria-expanded="true" aria-controls="faqCollapse2">
+                  Что значит «ожидает подбора»?
+                </button>
+              </h3>
+              <div id="faqCollapse2" class="accordion-collapse collapse show" aria-labelledby="faqHeading2" data-bs-parent="#faqAccordion">
+                <div class="accordion-body">
+                  Это не ошибка и не бесплатный товар. Пока по позиции нет предложения поставщика,
+                  её цена и сумма не рассчитаны, а сама позиция не включена в предварительный итог и счёт.
+                  Менеджер продолжает подбор.
+                </div>
+              </div>
+            </div>
+            <div class="accordion-item">
+              <h3 class="accordion-header" id="faqHeading3">
+                <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#faqCollapse3" aria-expanded="false" aria-controls="faqCollapse3">
+                  Чем обработка заявки отличается от оплаты?
+                </button>
+              </h3>
+              <div id="faqCollapse3" class="accordion-collapse collapse" aria-labelledby="faqHeading3" data-bs-parent="#faqAccordion">
+                <div class="accordion-body">
+                  Обработка — это путь заявки внутри компании: регистрация, подбор товаров, подготовка предложения
+                  и передача в отгрузку. Оплата идёт отдельным этапом — после выставления счёта.
+                  Поэтому в кабинете это два блока статусов: «Обработка заявки» и «Оплата».
+                </div>
+              </div>
+            </div>
+            <div class="accordion-item">
+              <h3 class="accordion-header" id="faqHeading4">
+                <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#faqCollapse4" aria-expanded="false" aria-controls="faqCollapse4">
+                  Когда отгрузят товар?
+                </button>
+              </h3>
+              <div id="faqCollapse4" class="accordion-collapse collapse" aria-labelledby="faqHeading4" data-bs-parent="#faqAccordion">
+                <div class="accordion-body" id="faq-shipping-answer">
+                  Сроки начинают отсчитываться после оплаты счёта. Для подобранных позиций срок указан в составе заявки,
+                  а позиции, ожидающие подбора, получат срок после подбора.
+                </div>
+              </div>
+            </div>
+            <div class="accordion-item">
+              <h3 class="accordion-header" id="faqHeading5">
+                <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#faqCollapse5" aria-expanded="false" aria-controls="faqCollapse5">
+                  Можно ли оплатить заявку сейчас?
+                </button>
+              </h3>
+              <div id="faqCollapse5" class="accordion-collapse collapse" aria-labelledby="faqHeading5" data-bs-parent="#faqAccordion">
+                <div class="accordion-body">
+                  Оплата доступна, когда счёт выставлен, — в статусе «Счёт ожидает оплаты». Откройте счёт
+                  в разделе «Счёт и оплата» и оплатите его по указанным реквизитам. После поступления оплаты
+                  статус заявки изменится на «Оплата получена».
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer class="border-top py-4 mt-4">
+    <div class="container d-flex flex-column flex-md-row justify-content-between gap-2 small text-body-secondary">
+      <p class="mb-0">Кабинет покупателя · заявки на подбор товаров</p>
+    </div>
+  </footer>
+
+  <!-- Модальное окно с инструкцией по оплате -->
+  <div class="modal fade" id="paymentHelpModal" tabindex="-1" aria-labelledby="paymentHelpModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h2 class="modal-title fs-5" id="paymentHelpModalLabel">Как оплатить счёт</h2>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Закрыть окно"></button>
+        </div>
+        <div class="modal-body">
+          <ol class="d-grid gap-2 mb-3 ps-3">
+            <li><span id="modal-step-download">Откройте счёт</span> <strong><span id="modal-invoice-number">DEMO-853933</span></strong> и проверьте состав — <span id="modal-included-note">в счёт включены 9 подобранных позиций</span>.</li>
+            <li>Оплата проходит по реквизитам из счёта. После поступления денег заявка переходит на следующий этап.</li>
+            <li>После поступления оплаты статус заявки изменится на «Оплата получена».</li>
+          </ol>
+          <p class="small text-body-secondary mb-3" id="modal-pending-note">
+            Позиция №10 «Тройник DN160/110 45°» (4 шт.) ожидает подбора и в счёт не включена.
+          </p>
+          <div class="border rounded-3 p-3 small">
+            <div class="fw-semibold mb-2">Реквизиты продавца</div>
+            <dl class="row gy-1 mb-0">
+              <dt class="col-sm-4 fw-normal text-body-secondary">Получатель</dt>
+              <dd class="col-sm-8 mb-0" id="modal-seller-name">ООО «АкваПром»</dd>
+              <dt class="col-sm-4 fw-normal text-body-secondary">ИНН / КПП</dt>
+              <dd class="col-sm-8 mb-0"><span id="modal-seller-inn">7727456783</span> / <span id="modal-seller-kpp">772701001</span></dd>
+              <dt class="col-sm-4 fw-normal text-body-secondary">Банк</dt>
+              <dd class="col-sm-8 mb-0" id="modal-seller-bank">АО «Московский инженерный банк»</dd>
+              <dt class="col-sm-4 fw-normal text-body-secondary">БИК</dt>
+              <dd class="col-sm-8 mb-0" id="modal-seller-bik">044525999</dd>
+              <dt class="col-sm-4 fw-normal text-body-secondary">Расчётный счёт</dt>
+              <dd class="col-sm-8 mb-0" id="modal-seller-account">40702810938000050601</dd>
+              <dt class="col-sm-4 fw-normal text-body-secondary">Корреспондентский счёт</dt>
+              <dd class="col-sm-8 mb-0" id="modal-seller-corr-account">30101810145250000999</dd>
+            </dl>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Понятно</button>
+          <button type="button" class="btn btn-primary" id="modal-download-invoice" data-open-invoice>
+            <i class="bi bi-box-arrow-up-right me-2" aria-hidden="true"></i>Открыть счёт
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Подбор товаров администратором: заполняет предложения для ожидающих позиций -->
+  <div class="modal fade" id="matchProductsModal" tabindex="-1" aria-labelledby="matchProductsModalLabel" aria-describedby="matchProductsModalHint" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+      <form class="modal-content" id="match-products-form" novalidate>
+        <div class="modal-header">
+          <div>
+            <h2 class="modal-title fs-4" id="matchProductsModalLabel">Подбор товаров</h2>
+            <p class="small text-body-secondary mb-0" id="matchProductsModalHint">
+              Заявка № <span id="match-order-number"></span> · <span id="match-pending-summary"></span>
+            </p>
+          </div>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Закрыть окно"></button>
+        </div>
+        <div class="modal-body">
+          <div class="alert alert-danger d-none small mb-3" id="match-products-error" role="alert"></div>
+          <p class="small text-body-secondary mb-3" id="match-products-intro">
+            Укажите товар поставщика, цену за единицу и срок отгрузки для каждой ожидающей позиции.
+            После сохранения итог, прогресс подбора и карточка заявки обновятся.
+          </p>
+          <div class="alert alert-success d-none mb-0" id="match-products-empty" role="status">
+            <i class="bi bi-check-circle-fill me-2" aria-hidden="true"></i>
+            Все позиции заявки уже подобраны — изменять нечего.
+          </div>
+          <div class="d-grid gap-3" id="match-products-list"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Отмена</button>
+          <button type="submit" class="btn btn-primary" id="match-products-submit">
+            <i class="bi bi-check2-circle me-2" aria-hidden="true"></i>Сохранить подбор
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Новая заявка: покупатель сам описывает потребность и добавляет позиции -->
+  <div class="modal fade" id="newOrderModal" tabindex="-1" aria-labelledby="newOrderModalLabel" aria-describedby="newOrderModalHint" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+      <form class="modal-content" id="new-order-form" novalidate>
+        <div class="modal-header">
+          <div>
+            <h2 class="modal-title fs-4" id="newOrderModalLabel">Новая заявка</h2>
+            <p class="small text-body-secondary mb-0" id="newOrderModalHint">Опишите, что вам нужно. Цены и сроки появятся после подбора.</p>
+          </div>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Закрыть окно"></button>
+        </div>
+        <div class="modal-body">
+          <div class="alert alert-danger d-none small mb-3" id="new-order-error" role="alert"></div>
+
+          <fieldset class="mb-3">
+            <legend class="h6 mb-2">Что нужно подобрать</legend>
+            <div class="d-grid gap-2" id="new-order-items"></div>
+            <button type="button" class="btn btn-outline-primary btn-sm mt-3" id="add-order-item">
+              <i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Добавить позицию
+            </button>
+            <p class="small text-body-secondary mt-2 mb-0" id="new-order-items-hint">
+              Укажите наименование, количество и единицу измерения. Начните вводить название — подскажем подходящие позиции из справочника. Марку, аналог или сроки можно уточнить в комментарии.
+            </p>
+          </fieldset>
+
+          <div>
+            <label class="form-label fw-semibold" for="new-order-comment">
+              Комментарий <span class="text-body-secondary fw-normal">(необязательно)</span>
+            </label>
+            <textarea
+              class="form-control"
+              id="new-order-comment"
+              rows="2"
+              maxlength="300"
+              placeholder="Например: нужны аналоги, срок поставки до конца недели, доставка на объект"
+            ></textarea>
+            <div class="form-text">До 300 символов.</div>
+          </div>
+        </div>
+        <div class="modal-footer flex-column flex-sm-row align-items-stretch align-items-sm-center">
+          <span class="small text-body-secondary me-sm-auto" id="new-order-summary" aria-live="polite">1 позиция</span>
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Отмена</button>
+          <button type="submit" class="btn btn-primary" id="new-order-submit">
+            <i class="bi bi-send me-2" aria-hidden="true"></i>Оформить заявку
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Подтверждение удаления пользовательской заявки -->
+  <div class="modal fade" id="deleteOrderModal" tabindex="-1" aria-labelledby="deleteOrderModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h2 class="modal-title fs-5" id="deleteOrderModalLabel">Удалить заявку?</h2>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Закрыть окно"></button>
+        </div>
+        <div class="modal-body">
+          <p class="mb-2">
+            Заявка № <strong id="delete-order-number"></strong> будет удалена из списка в этом браузере.
+            Это действие нельзя отменить.
+          </p>
+          <p class="small text-body-secondary mb-0">
+            Заявки № 853933, 853934 и 853935 удалить нельзя.
+          </p>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Отмена</button>
+          <button type="button" class="btn btn-danger" id="confirm-delete-order">
+            <i class="bi bi-trash3 me-2" aria-hidden="true"></i>Удалить заявку
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Шаблон строки новой позиции: клонируется в app.js без innerHTML -->
+  <template id="new-order-item-template">
+    <div class="new-order-item card card-body p-3">
+      <div class="row g-2 align-items-start">
+        <div class="col-12 col-sm">
+          <label class="form-label small fw-semibold mb-1">Наименование позиции</label>
+          <div class="order-item-name-field">
+            <input
+              type="text"
+              class="form-control form-control-sm order-item-name"
+              maxlength="120"
+              placeholder="Например, труба ПВХ DN110, 2 м"
+              autocomplete="off"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded="false"
+              aria-haspopup="listbox"
+              aria-controls="product-catalog-menu"
+              required
+            >
+            <button
+              type="button"
+              class="btn btn-outline-secondary btn-sm order-item-catalog-toggle"
+              aria-label="Выбрать позицию из справочника"
+              title="Выбрать из справочника"
+              aria-haspopup="listbox"
+              aria-expanded="false"
+              aria-controls="product-catalog-menu"
+            >
+              <i class="bi bi-chevron-down" aria-hidden="true"></i>
+            </button>
+            <div class="invalid-feedback">Укажите, что нужно подобрать (до 120 символов).</div>
+          </div>
+        </div>
+        <div class="col-5 col-sm-3 col-md-2">
+          <label class="form-label small fw-semibold mb-1">Кол-во</label>
+          <input
+            type="number"
+            class="form-control form-control-sm order-item-qty"
+            min="1"
+            max="9999"
+            step="1"
+            value="1"
+            inputmode="numeric"
+            required
+          >
+          <div class="invalid-feedback">От 1 до 9999.</div>
+        </div>
+        <div class="col-5 col-sm-3 col-md-2">
+          <label class="form-label small fw-semibold mb-1">Ед.</label>
+          <select class="form-select form-select-sm order-item-unit">
+            <option value="шт.">шт.</option>
+            <option value="м">м</option>
+            <option value="кг">кг</option>
+            <option value="л">л</option>
+            <option value="компл.">компл.</option>
+            <option value="упак.">упак.</option>
+          </select>
+        </div>
+        <div class="col-2 col-sm-1 col-md-1 d-flex align-self-end justify-content-end">
+          <button type="button" class="btn btn-outline-danger btn-sm order-item-remove" aria-label="Удалить позицию" title="Удалить позицию">
+            <i class="bi bi-trash3" aria-hidden="true"></i>
+          </button>
+        </div>
+      </div>
+    </div>
+  </template>
+
+  <!-- Шаблон строки подбора товара администратором -->
+  <template id="match-item-template">
+    <div class="match-admin-item card card-body p-3">
+      <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+        <div>
+          <div class="small text-uppercase fw-semibold text-body-secondary letter-spacing mb-1">
+            Позиция <span class="match-item-number"></span>
+          </div>
+          <div class="fw-semibold match-item-client"></div>
+          <div class="small text-body-secondary match-item-qty"></div>
+        </div>
+        <span class="badge rounded-pill text-bg-warning align-self-start">
+          <i class="bi bi-hourglass-split me-1" aria-hidden="true"></i>Ожидает подбора
+        </span>
+      </div>
+      <div class="row g-2">
+        <div class="col-12 col-md-7">
+          <label class="form-label small fw-semibold mb-1 match-supplier-name-label">Товар поставщика</label>
+          <input
+            type="text"
+            class="form-control form-control-sm match-supplier-name"
+            maxlength="160"
+            placeholder="Например, кран шаровой 1/2 дюйма"
+            autocomplete="off"
+            required
+          >
+          <div class="invalid-feedback">Укажите наименование товара у поставщика (до 160 символов).</div>
+        </div>
+        <div class="col-12 col-md-5">
+          <label class="form-label small fw-semibold mb-1 match-supplier-sku-label">
+            Артикул <span class="fw-normal text-body-secondary">(необязательно)</span>
+          </label>
+          <input
+            type="text"
+            class="form-control form-control-sm match-supplier-sku"
+            maxlength="40"
+            placeholder="Например, AP-1024"
+            autocomplete="off"
+          >
+        </div>
+        <div class="col-12 col-sm-4">
+          <label class="form-label small fw-semibold mb-1 match-unit-price-label">Цена за ед., ₽</label>
+          <input
+            type="text"
+            class="form-control form-control-sm match-unit-price"
+            inputmode="decimal"
+            placeholder="0,00"
+            autocomplete="off"
+            required
+          >
+          <div class="invalid-feedback">Укажите цену больше 0 и не более 10 000 000 ₽.</div>
+        </div>
+        <div class="col-12 col-sm-4">
+          <label class="form-label small fw-semibold mb-1 match-shipping-eta-label">Срок отгрузки</label>
+          <select class="form-select form-select-sm match-shipping-eta">
+            <option value="2-3 рабочих дня после оплаты">2-3 рабочих дня после оплаты</option>
+            <option value="3-5 рабочих дней после оплаты" selected>3-5 рабочих дней после оплаты</option>
+            <option value="5-7 рабочих дней после оплаты">5-7 рабочих дней после оплаты</option>
+            <option value="7-10 рабочих дней после оплаты">7-10 рабочих дней после оплаты</option>
+          </select>
+        </div>
+        <div class="col-12 col-sm-4">
+          <div class="form-label small fw-semibold mb-1">Сумма</div>
+          <output class="form-control form-control-sm bg-body-tertiary match-line-total" aria-live="polite">—</output>
+        </div>
+      </div>
+    </div>
+  </template>
+
+  <!-- Выпадающий справочник позиций: один общий список для всех строк формы -->
+  <div class="catalog-menu d-none" id="product-catalog-menu" role="listbox" aria-label="Справочник позиций"></div>
+
+  <!-- Тост для подтверждения копирования, открытия счёта и действий с заявками -->
+  <div class="toast-container position-fixed bottom-0 end-0 p-3">
+    <div class="toast align-items-center border-0 shadow" id="app-toast" role="status" aria-live="polite" aria-atomic="true" data-bs-delay="3500">
+      <div class="d-flex">
+        <div class="toast-body d-flex align-items-center gap-2">
+          <i class="bi bi-check-circle-fill text-success" id="toast-icon" aria-hidden="true"></i>
+          <span id="toast-message"></span>
+        </div>
+        <button type="button" class="btn-close me-2 m-auto" data-bs-dismiss="toast" aria-label="Закрыть уведомление"></button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
